@@ -1,6 +1,6 @@
 {
   "repository": "langfuse/langfuse",
   "path": "worker/src/constants/default-model-prices.json",
-  "commit": "873b5db9919a3f1947cfa8b16da10b6228f05b1d",
-  "version": "langfuse@873b5db"
+  "commit": "a6ce2251df133334286df9e3494540198bfcda6c",
+  "version": "langfuse@a6ce225"
 }
