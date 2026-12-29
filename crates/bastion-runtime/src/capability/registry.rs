@@ -1,4 +1,5 @@
 use crate::agent::ports::ApprovalGate;
+use crate::agent::turn::TurnParty;
 use crate::capability::approval::NullApprovalGate;
 use crate::memory::PrivacyTier;
 use async_trait::async_trait;
@@ -41,6 +42,9 @@ pub struct InvokeCtx {
     /// same revision for every call of one turn, even if an update lands
     /// mid-turn. `None` when no revision is effective.
     pub policy: Option<Arc<bastion_types::ContextRevision>>,
+    /// Who wrote the input of the turn that dispatched this call. `owner` is
+    /// still whom the call acts for.
+    pub party: TurnParty,
 }
 
 /// W3C trace position (trace id + span id) of a span the runtime emitted.
@@ -162,6 +166,17 @@ pub trait Capability: Send + Sync {
     fn is_trusted(&self) -> bool {
         self.is_local()
     }
+
+    /// May this capability stay visible in the rounds that follow an
+    /// untrusted result? Default `false`: such a result hides everything.
+    ///
+    /// Say `true` only for an action whose worst use is acceptable with
+    /// arguments chosen by whoever wrote that content: saving a contact,
+    /// handing over to a person. Never for one that reads private data,
+    /// spends, or writes to someone else.
+    fn safe_after_untrusted(&self) -> bool {
+        false
+    }
 }
 
 /// The result of `CapabilityRegistry::invoke()` — a capability's raw output
@@ -211,6 +226,11 @@ impl TaggedValue {
 /// invokes through here. check_egress is called once per invoke at this boundary.
 #[derive(Clone)]
 pub struct CapabilityRegistry {
+    /// Names the turn in flight may see and invoke; `None` = all of them.
+    turn_limit: Option<Arc<HashSet<String>>>,
+    /// Names registered by a live [`TurnCapabilityScope`]: runtime-internal
+    /// (e.g. forced structured output), so outside `turn_limit`.
+    turn_scoped: HashSet<String>,
     inner: HashMap<String, Arc<dyn Capability>>,
     /// SEC-01 approval gate (Ciclo 2.1, `docs/SECURITY-INVARIANTS.md`
     /// §1: `ApprovalGate` port, not a concrete `Option<Arc<ApprovalQueue>>`).
@@ -225,6 +245,8 @@ pub struct CapabilityRegistry {
 impl CapabilityRegistry {
     pub fn new() -> Self {
         Self {
+            turn_limit: None,
+            turn_scoped: HashSet::new(),
             inner: HashMap::new(),
             approval_gate: Arc::new(NullApprovalGate),
         }
@@ -275,8 +297,36 @@ impl CapabilityRegistry {
         Ok(())
     }
 
+    /// Limits what is listed and invoked until the next call. Set by the
+    /// kernel around each turn, so a turn dropped halfway never leaves a
+    /// capability unregistered.
+    pub(crate) fn set_turn_limit(&mut self, limit: Option<Arc<HashSet<String>>>) {
+        self.turn_limit = limit;
+    }
+
+    fn in_turn_limit(&self, name: &str) -> bool {
+        self.turn_scoped.contains(name)
+            || self
+                .turn_limit
+                .as_ref()
+                .is_none_or(|limit| limit.contains(name))
+    }
+
+    /// Listed capabilities that stay visible after an untrusted result.
+    pub(crate) fn names_safe_after_untrusted(&self) -> HashSet<String> {
+        self.inner
+            .iter()
+            .filter(|(name, cap)| self.in_turn_limit(name) && cap.safe_after_untrusted())
+            .map(|(name, _)| name.clone())
+            .collect()
+    }
+
     pub fn list_names(&self) -> Vec<&str> {
-        self.inner.keys().map(|s| s.as_str()).collect()
+        self.inner
+            .keys()
+            .map(|s| s.as_str())
+            .filter(|name| self.in_turn_limit(name))
+            .collect()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -327,7 +377,11 @@ impl CapabilityRegistry {
     /// turn-over-turn — an unsorted HashMap iteration would silently invalidate
     /// that guarantee.
     pub fn list_tool_defs(&self) -> Vec<serde_json::Value> {
-        let mut caps: Vec<&Arc<dyn Capability>> = self.inner.values().collect();
+        let mut caps: Vec<&Arc<dyn Capability>> = self
+            .inner
+            .values()
+            .filter(|cap| self.in_turn_limit(cap.name()))
+            .collect();
         caps.sort_by(|a, b| a.name().cmp(b.name()));
         caps.into_iter()
             .map(|cap| {
@@ -377,6 +431,11 @@ impl CapabilityRegistry {
         // Policy 0: persona tool-authority gate (contract v2 `tools:` allowlist).
         // Checked first — an out-of-contract tool call for a tools-restricted
         // persona must never reach the egress/approval machinery below.
+        if !self.in_turn_limit(name) {
+            anyhow::bail!(BastionError::ToolNotAllowed {
+                capability: name.to_owned(),
+            });
+        }
         check_tool_allowed(&ctx.allowed_tools, name)?;
 
         // Policy 1: egress check.
@@ -497,6 +556,7 @@ impl<'a> TurnCapabilityScope<'a> {
         for cap in caps {
             let name = cap.name().to_owned();
             if registry.register(cap).is_ok() {
+                registry.turn_scoped.insert(name.clone());
                 registered.push(name);
             }
         }
@@ -527,6 +587,7 @@ impl<'a> Drop for TurnCapabilityScope<'a> {
     fn drop(&mut self) {
         for name in &self.registered {
             self.registry.remove(name);
+            self.registry.turn_scoped.remove(name);
         }
         if !self.quarantined.is_empty() {
             self.registry.restore(std::mem::take(&mut self.quarantined));

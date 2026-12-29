@@ -100,7 +100,7 @@ async fn initialized_db() -> (NamedTempFile, String) {
 }
 
 /// Every message of `session`, as (role, text).
-async fn transcript(db_path: &str, session: &str) -> Vec<(Role, String)> {
+pub(super) async fn transcript(db_path: &str, session: &str) -> Vec<(Role, String)> {
     crate::session::SessionManager::new(db_path)
         .load_recent(session)
         .await
@@ -338,7 +338,7 @@ async fn pool_refuses_a_turn_without_a_session() {
 // ── host context, trace correlation, rule delivery ──────────────────────
 
 #[derive(Debug, Clone, Default)]
-struct CapturingExporter(Arc<Mutex<Vec<SpanData>>>);
+pub(super) struct CapturingExporter(pub(super) Arc<Mutex<Vec<SpanData>>>);
 
 impl SpanExporter for CapturingExporter {
     async fn export(&self, batch: Vec<SpanData>) -> OTelSdkResult {
@@ -348,7 +348,7 @@ impl SpanExporter for CapturingExporter {
 }
 
 /// The process-wide tracer, installed once for every test of this binary.
-fn spans() -> &'static CapturingExporter {
+pub(super) fn spans() -> &'static CapturingExporter {
     static EXPORTER: OnceLock<CapturingExporter> = OnceLock::new();
     EXPORTER.get_or_init(|| {
         let exporter = CapturingExporter::default();
@@ -450,7 +450,7 @@ fn rule(version: u64, content: Value) -> ContextUpdate {
     })
 }
 
-fn attr<'a>(span: &'a SpanData, key: &str) -> Option<&'a opentelemetry::Value> {
+pub(super) fn attr<'a>(span: &'a SpanData, key: &str) -> Option<&'a opentelemetry::Value> {
     span.attributes
         .iter()
         .find(|kv| kv.key.as_str() == key)

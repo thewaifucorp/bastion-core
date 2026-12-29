@@ -74,4 +74,15 @@ pub trait TurnContextProvider: Send + Sync {
     fn is_turn_invariant(&self) -> bool {
         false
     }
+
+    /// Whether this provider is consulted in a turn written by a third party
+    /// ([`crate::agent::turn::TurnParty::Counterpart`]).
+    ///
+    /// Defaults to `false`: identity, beliefs and memory recall belong to the
+    /// owner, and whatever enters the prompt can be repeated to whoever is
+    /// talking. A host that injects context meant for the counterpart (the
+    /// product catalog, their own order) says `true`.
+    fn serves_counterpart(&self) -> bool {
+        false
+    }
 }
