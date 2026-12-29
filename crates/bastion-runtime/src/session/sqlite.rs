@@ -360,13 +360,17 @@ impl SessionManager {
         .await?
     }
 
+    /// The most recent session of any owner. A counterpart's session is never
+    /// resumed this way: it would open to whoever sits at the console.
     pub async fn load_most_recent_id(&self) -> anyhow::Result<Option<String>> {
         let path = self.db_path.clone();
         tokio::task::spawn_blocking(move || {
             let conn = open_conn(&path)?;
-            let mut stmt =
-                conn.prepare("SELECT id FROM sessions ORDER BY updated_at DESC LIMIT 1")?;
-            let mut rows = stmt.query([])?;
+            let mut stmt = conn.prepare(
+                "SELECT id FROM sessions WHERE instr(owner_id, ?1) = 0 \
+                 ORDER BY updated_at DESC LIMIT 1",
+            )?;
+            let mut rows = stmt.query([crate::agent::turn::COUNTERPART_SESSION_MARK])?;
             if let Some(row) = rows.next()? {
                 Ok::<_, anyhow::Error>(Some(row.get::<_, String>(0)?))
             } else {

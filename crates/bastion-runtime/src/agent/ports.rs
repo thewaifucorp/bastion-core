@@ -492,6 +492,11 @@ pub struct TurnContext<'a> {
     /// registry around dispatch, exactly like `run_turn_for_with_trust` did
     /// inline before this port.
     pub untrusted: bool,
+    /// Who wrote `user_input`. For a counterpart, `user_input` arrives
+    /// already framed as third-party data; the kernel limits the registry and
+    /// the prompt itself, and a `Responder` that reads owner state of its own
+    /// must not do so here.
+    pub party: crate::agent::turn::TurnParty,
     /// Taken from `AgentLoop.forced_persona` (`/as` command) by the kernel
     /// BEFORE constructing this context — passed by value since it is a
     /// take-once read, never restored.

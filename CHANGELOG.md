@@ -24,6 +24,20 @@ variant) and
 
 ### Added
 
+- **Turns written by a third party (`TurnRequest::from_counterpart`,
+  `TurnParty`).** For a worker that answers a lead or a customer on the
+  owner's behalf. Such a turn runs no command, resolves no approval, neither
+  reads nor writes the owner's beliefs, and sees only the capabilities named
+  with `with_allowed_capabilities` (none by default). It has a session of its
+  own per counterpart, its text reaches the model inside an untrusted-data
+  envelope, and the `invoke_agent` span carries `<ns>.party` and a hash of
+  the identifier, never the identifier. Capabilities see who asked in
+  `InvokeCtx::party`. Needs the `model` conversation backend.
+- **`Capability::safe_after_untrusted`** (default `false`). Keeps a low-risk
+  action visible in the rounds after an untrusted result, which otherwise
+  hide every capability.
+- **`TurnContextProvider::serves_counterpart`** (default `false`). Only
+  providers that say `true` are consulted in a counterpart's turn.
 - **Per-session turn serialization (`bastion-runtime` `session::SessionLocks`).**
   Turns of one session run one after the other, turns of different sessions
   in parallel; loops over the same database share one registry
@@ -70,6 +84,10 @@ variant) and
 
 ### Changed
 
+- After an untrusted result, capabilities stay hidden until the end of the
+  tool loop, not just for the next model call.
+- An `untrusted` turn that reaches the provider fallback path no longer sees
+  or calls the tools of the `ToolSource`.
 - Every span a turn opens now nests under its `invoke_agent` span (one trace
   per turn, child of the host's current span); they were separate root spans.
 - SQLite connections install the busy timeout before switching to WAL, so a
