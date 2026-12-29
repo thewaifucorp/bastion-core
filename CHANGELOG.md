@@ -12,6 +12,16 @@ variant) and
 `bastion-runtime` (`InvokeCtx` gained public fields, so struct literals without
 `..Default::default()` break) take a minor bump on the next tag.
 
+### Security
+
+- **An untrusted turn never takes the owner's authority.** Cockpit commands
+  ran before the trust check, so an email whose body was `/memories` got the
+  owner's memories back, `/contest` revoked a belief and `/backend use`
+  switched the backend of the whole loop. In an `untrusted` turn they are now
+  ordinary messages, and so is a contestation in plain language ("that's not
+  true anymore"), which used to revoke the best-matching belief. Hosts that
+  call `AgentLoop::handle_command` themselves must make the same check first.
+
 ### Added
 
 - **Per-session turn serialization (`bastion-runtime` `session::SessionLocks`).**

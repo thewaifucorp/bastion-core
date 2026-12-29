@@ -65,7 +65,7 @@ impl Responder for SlowResponder {
 /// schema once at startup, never per loop).
 fn slow_loop(db_path: &str, responder: Arc<SlowResponder>) -> AgentLoop {
     let memory: SharedMemory = Arc::new(RwLock::new(
-        Box::new(NoopMemory) as Box<dyn crate::memory::Memory>
+        Box::new(NoopMemory::default()) as Box<dyn crate::memory::Memory>
     ));
     AgentLoop::new(
         make_provider("TestPersona"),

@@ -34,6 +34,11 @@ These are the security properties implemented by this workspace. An embedding ho
 
 Direct `ToolSource` paths do not have a `Capability` instance and therefore treat results as untrusted. They cannot claim trusted locality.
 
+The same holds for a turn's input. A turn marked `untrusted` never runs a cockpit command, resolves an approval, or revokes a belief; its text is an ordinary message in a turn with no visible capability. `AgentLoop::handle_command` takes no trust argument, so a host must not call it for untrusted input.
+
+- **Code:** `run_turn_body` in `crates/bastion-runtime/src/agent/loop_.rs`
+- **Evidence:** `untrusted_cockpit_commands_are_ordinary_messages`, `untrusted_contestation_in_plain_language_revokes_nothing`, and `untrusted_input_never_answers_a_parked_request`.
+
 ## 5. Owner-scoped state rejects cross-owner access
 
 Session, belief, and approval APIs carry owner identity at their persistence boundaries. Approval resolution checks owner identity, and memory mutation/revocation tests exercise cross-owner denial.
