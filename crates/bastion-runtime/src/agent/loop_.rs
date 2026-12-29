@@ -1393,8 +1393,15 @@ impl AgentLoop {
         self.input_guard.screen(user_input)?;
 
         // Cockpit commands resolve to real memory/goal data, bypassing the LLM turn.
-        if let Some(result) = self.cockpit_command(user_input, owner).await {
-            return result;
+        //
+        // Gated on `!untrusted` (TPC-01): they read the owner's memories and
+        // goals, revoke beliefs and switch the backend of the whole loop. From
+        // an unauthenticated author the same text is an ordinary message and
+        // falls through to the quarantined turn below.
+        if !untrusted {
+            if let Some(result) = self.cockpit_command(user_input, owner).await {
+                return result;
+            }
         }
 
         // SEC-01 / Plan 11-04 (D-02): the owner's plain-language "sim"/"não"
@@ -1517,9 +1524,14 @@ impl AgentLoop {
             Ok(final_text) => {
                 // HOOK-03: output-validator — NL contestation detection → belief revocation (D-13).
                 // Runs after the response is produced (before return).
-                self.output_validator
-                    .validate(user_input, &self.memory, owner)
-                    .await?;
+                // Gated on `!untrusted` (TPC-01): this is `/contest` in plain
+                // language, so it takes the same authority over the owner's
+                // beliefs as the command.
+                if !untrusted {
+                    self.output_validator
+                        .validate(user_input, &self.memory, owner)
+                        .await?;
+                }
 
                 let latency_ms = t_start.elapsed().as_millis() as u64;
                 tracing::info!(
@@ -2437,6 +2449,11 @@ impl AgentLoop {
     /// `&CommandResources` argument it replaces. This wrapper hands the handler
     /// the kernel-side state the old free-function call forwarded: `provider`,
     /// `memory`, and `&mut forced_persona`.
+    ///
+    /// Commands carry the owner's authority and this method has no trust
+    /// argument: a host must not call it for input it would mark
+    /// [`TurnRequest::untrusted`]. Such text belongs in
+    /// [`AgentLoop::run_turn_with`], which treats it as an ordinary message.
     pub async fn handle_command(
         &mut self,
         input: &str,
@@ -3188,7 +3205,12 @@ mod tests {
         }
     }
 
-    struct NoopMemory;
+    /// Stores nothing; answers with `beliefs` and records what is revoked.
+    #[derive(Default)]
+    struct NoopMemory {
+        beliefs: Vec<crate::memory::Belief>,
+        revoked: Arc<std::sync::Mutex<Vec<i64>>>,
+    }
 
     #[async_trait]
     impl crate::memory::Memory for NoopMemory {
@@ -3209,9 +3231,10 @@ mod tests {
             _owner_id: &str,
             _persona_tag: Option<&str>,
         ) -> anyhow::Result<Vec<crate::memory::Belief>> {
-            Ok(vec![])
+            Ok(self.beliefs.clone())
         }
-        async fn revoke_belief(&self, _owner_id: &str, _id: i64) -> anyhow::Result<()> {
+        async fn revoke_belief(&self, _owner_id: &str, id: i64) -> anyhow::Result<()> {
+            self.revoked.lock().unwrap().push(id);
             Ok(())
         }
         async fn supersede_belief(
@@ -3344,7 +3367,7 @@ mod tests {
         let session_id = session.create_session().await.expect("create_session");
 
         let memory: SharedMemory = Arc::new(RwLock::new(
-            Box::new(NoopMemory) as Box<dyn crate::memory::Memory>
+            Box::new(NoopMemory::default()) as Box<dyn crate::memory::Memory>
         ));
 
         AgentLoop::new(
@@ -4476,6 +4499,100 @@ mod tests {
         assert!(reply.contains("expirou e foi negado"), "{reply}");
         assert!(!reply.contains("Feito."), "{reply}");
         assert_eq!(pending_permissions(&agent).await, 0);
+    }
+
+    // ------------------------------------------------------------------
+    // TPC-01: untrusted text never takes the owner's authority
+    // ------------------------------------------------------------------
+
+    const NORMAL_REPLY: &str = "response from TestPersona";
+
+    /// A loop whose owner has one belief, plus the ids revoked so far.
+    async fn loop_with_belief(db: &str) -> (AgentLoop, Arc<std::sync::Mutex<Vec<i64>>>) {
+        let revoked = Arc::new(std::sync::Mutex::new(vec![]));
+        let mut agent = make_loop(db).await;
+        agent.memory = Arc::new(RwLock::new(Box::new(NoopMemory {
+            beliefs: vec![crate::memory::Belief {
+                id: 1,
+                owner_id: "alice".into(),
+                content: "segredo sobre café".into(),
+                persona_tag: None,
+                weight: 1.0,
+                is_core: false,
+                tier: None,
+                kind: Default::default(),
+                keywords: vec![],
+                issue: None,
+                helpful_count: 0,
+                harmful_count: 0,
+                neutral_count: 0,
+                valid_from: None,
+                valid_until: None,
+                superseded_by: None,
+                supersedes_at: None,
+            }],
+            revoked: revoked.clone(),
+        })));
+        (agent, revoked)
+    }
+
+    #[tokio::test]
+    async fn untrusted_cockpit_commands_are_ordinary_messages() {
+        let f = NamedTempFile::new().unwrap();
+        let (mut agent, revoked) = loop_with_belief(f.path().to_str().unwrap()).await;
+        agent.backend_profile.task_runtime = Some("codex".into());
+
+        for input in [
+            "/memories",
+            "  /memories  ",
+            "/contest 1",
+            "/backends",
+            "/backend use x",
+            "/backend use task:none",
+            "/goals",
+            "/drift",
+        ] {
+            let reply = agent
+                .run_turn_for_with_trust(input, "alice", true)
+                .await
+                .unwrap();
+            assert_eq!(reply, NORMAL_REPLY, "{input} ran as a command");
+        }
+        assert!(revoked.lock().unwrap().is_empty());
+        assert_eq!(agent.backend_profile.task_runtime.as_deref(), Some("codex"));
+    }
+
+    #[tokio::test]
+    async fn the_owner_still_runs_cockpit_commands() {
+        let f = NamedTempFile::new().unwrap();
+        let (mut agent, revoked) = loop_with_belief(f.path().to_str().unwrap()).await;
+        agent.backend_profile.task_runtime = Some("codex".into());
+
+        let memories = agent.run_turn_for("/memories", "alice").await.unwrap();
+        assert_eq!(memories, "1: segredo sobre café");
+        agent.run_turn_for("/contest 1", "alice").await.unwrap();
+        assert_eq!(*revoked.lock().unwrap(), vec![1]);
+        agent
+            .run_turn_for("/backend use task:none", "alice")
+            .await
+            .unwrap();
+        assert_eq!(agent.backend_profile.task_runtime, None);
+    }
+
+    #[tokio::test]
+    async fn untrusted_contestation_in_plain_language_revokes_nothing() {
+        let f = NamedTempFile::new().unwrap();
+        let (mut agent, revoked) = loop_with_belief(f.path().to_str().unwrap()).await;
+        let input = "isso não é mais verdade sobre café";
+
+        agent
+            .run_turn_for_with_trust(input, "alice", true)
+            .await
+            .unwrap();
+        assert!(revoked.lock().unwrap().is_empty());
+
+        agent.run_turn_for(input, "alice").await.unwrap();
+        assert_eq!(*revoked.lock().unwrap(), vec![1], "the owner still can");
     }
 
     // ------------------------------------------------------------------
