@@ -96,10 +96,16 @@ struct agent/runtime_turn.rs:LiveRuntimeSession
 type agent/runtime_turn.rs:RuntimeMcpBridge
 fn agent/runtime_turn.rs:with_runtime_mcp_bridge
 fn agent/runtime_turn.rs:with_runtime_session_idle
+enum agent/turn.rs:TurnParty
 struct agent/turn.rs:TurnRequest
+fn agent/turn.rs:counterpart_hash
+fn agent/turn.rs:from_counterpart
 fn agent/turn.rs:in_session
+fn agent/turn.rs:is_owner
+fn agent/turn.rs:label
 fn agent/turn.rs:new
 fn agent/turn.rs:untrusted
+fn agent/turn.rs:with_allowed_capabilities
 fn agent/turn.rs:with_host_context
 use capability/approval.rs:ApprovalOutcome
 use capability/approval.rs:ApprovalRow

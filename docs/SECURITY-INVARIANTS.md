@@ -39,6 +39,21 @@ The same holds for a turn's input. A turn marked `untrusted` never runs a cockpi
 - **Code:** `run_turn_body` in `crates/bastion-runtime/src/agent/loop_.rs`
 - **Evidence:** `untrusted_cockpit_commands_are_ordinary_messages`, `untrusted_contestation_in_plain_language_revokes_nothing`, and `untrusted_input_never_answers_a_parked_request`.
 
+### A third party is not the owner
+
+A turn built with `TurnRequest::from_counterpart` is run for the owner but written by someone else. The kernel enforces, without relying on the `Responder`:
+
+- no cockpit command, approval, permission reply or belief contestation;
+- only the capabilities in `with_allowed_capabilities`, both listed and invoked; no list means none. A harness backend is refused, because its own tools are outside that list;
+- no owner context in the prompt, unless a provider declares `serves_counterpart`, and no belief distilled from the conversation;
+- a session stored under its own owner key, so neither side can open the other's history, nor one counterpart another's;
+- text framed as untrusted data, including the summary made by compaction.
+
+An approval asked for by a counterpart's turn still goes to the owner's queue, and only the owner can answer it. The counterpart hash in spans is a pseudonym: a short identifier such as a phone number can be recovered by trying them all. The host still has to identify the counterpart and to choose which capabilities are safe to offer.
+
+- **Code:** `crates/bastion-runtime/src/agent/turn.rs`, `run_turn_body` in `agent/loop_.rs`, and `turn_limit` in `capability/registry.rs`
+- **Evidence:** `crates/bastion-runtime/src/agent/loop_/tests/counterpart.rs`.
+
 ## 5. Owner-scoped state rejects cross-owner access
 
 Session, belief, and approval APIs carry owner identity at their persistence boundaries. Approval resolution checks owner identity, and memory mutation/revocation tests exercise cross-owner denial.

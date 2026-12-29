@@ -210,6 +210,7 @@ impl Responder for PersonaResponder {
             deployment: _,
             user_input,
             untrusted,
+            party: _,
             forced_persona,
             forced_cabinet,
             turn_span,
