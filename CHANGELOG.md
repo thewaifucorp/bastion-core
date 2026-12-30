@@ -24,6 +24,14 @@ variant) and
 
 ### Added
 
+- **Any OpenAI-compatible endpoint (`bastion-providers` `openai_compat`).** The
+  host registers as many as it wants in one process with
+  `OpenAiCompatRegistry`, each with its own id, address, credential reference
+  and models, without environment variables, and names them `<id>/<model>`.
+  A capability not declared for the model is refused before the network,
+  errors are typed (`OpenAiCompatError`, with the status and `Retry-After`)
+  and never carry the credential, and redirects are not followed. No
+  streaming.
 - **Turns written by a third party (`TurnRequest::from_counterpart`,
   `TurnParty`).** For a worker that answers a lead or a customer on the
   owner's behalf. Such a turn runs no command, resolves no approval, neither
