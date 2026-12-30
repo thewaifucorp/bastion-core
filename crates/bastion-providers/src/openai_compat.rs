@@ -259,7 +259,7 @@ impl Endpoint {
             return Err(refuse("the id is reserved".into()).into());
         }
 
-        let url = chat_url(&config.base_url).map_err(&refuse)?;
+        let url = chat_url(&config.base_url).map_err(refuse)?;
 
         if config.models.is_empty() {
             return Err(refuse("no model declared".into()).into());
